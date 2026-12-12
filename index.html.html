@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pneumatic Bellows Sandbox (Ogata A-4-4)</title>
+<style>
+:root{--bg:#eef2f4;--card:#fff;--ink:#17242d;--mute:#5b6b76;--line:#c9d3da;--p1:#c25a12;--p2:#176f8f}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111b22;--card:#1a2831;--ink:#e7eef2;--mute:#9db0bc;--line:#364954;--p1:#f29a55;--p2:#5cc0e0}}
+body{margin:0;padding:14px;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+main{max-width:1000px;margin:auto}h1{font-size:22px;margin:4px 0}h2{font-size:16px;margin:0 0 8px}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;margin:12px 0}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px 20px}
+label{display:block}input{width:100%}output{float:right;font-weight:600}
+svg,canvas{width:100%;display:block}canvas{height:230px}
+button{padding:6px 16px}.m{color:var(--mute)}
+</style>
+</head>
+<body><main>
+<h1>Pneumatic bellows system</h1>
+<div class="m">Input: pressure change p<sub>i</sub>. Output: rod midpoint displacement x.</div>
+
+<section><svg id="sys" viewBox="0 0 400 200" stroke="currentColor" fill="none" stroke-width="2" aria-label="Animated bellows"></svg>
+<button id="play">Pause</button> <span id="live"></span>
+<div class="m">Motion is magnified for visibility. Colour strength shows bellows pressure.</div></section>
+
+<section><h2>Parameters</h2><div class="g" id="ctl"></div><button id="reset">Reset to textbook values</button></section>
+<section><h2>Model and response characteristics</h2><div class="g" id="info"></div></section>
+<section><h2>Step response x(t), µm</h2><canvas id="step"></canvas></section>
+<section><h2>Pressures p₁ (orange) and p₂ (blue), Pa</h2><canvas id="pr"></canvas></section>
+<section><h2>Bode magnitude, dB (re 1 m/Pa)</h2><canvas id="mag"></canvas></section>
+<section><h2>Bode phase, degrees</h2><canvas id="ph"></canvas><div class="m">Frequency axis: rad/s (log). Touch a Bode plot to read values.</div><div id="read"></div></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+// key, label, default, min, max, step, scale to SI
+const P=[['R1','R₁ (×10⁹ Pa·s/kg)',5/3,.2,8,.01,1e9],['R2','R₂ (×10⁹ Pa·s/kg)',10/3,.2,8,.01,1e9],
+['V','Bellows volume V (×10⁻⁴ m³)',5,1,20,.1,1e-4],['T','Temperature (K)',303,250,400,1,1],
+['A','Area A (×10⁻⁴ m²)',15,5,40,.5,1e-4],['k','Stiffness k (×10⁵ N/m)',1,.2,5,.05,1e5],
+['U','Step size (Pa), unit step = 1',1,1,50000,1,1]];
+$('ctl').innerHTML=P.map(p=>`<label>${p[1]}<output id="o${p[0]}"></output><input type="range" id="${p[0]}" min="${p[3]}" max="${p[4]}" step="any" value="${p[2]}"></label>`).join('');
+let m,t=0,run=!matchMedia('(prefers-reduced-motion:reduce)').matches,hover=null;
+const f=v=>v===0?'0':Math.abs(v)<.01||Math.abs(v)>=1e4?v.toExponential(2):+v.toPrecision(3)+'';
+function model(){
+ const v={};P.forEach(p=>{let n=+$(p[0]).value;n=Math.round(n/p[5])*p[5];if(Math.abs(+$(p[0]).value-p[2])<p[5]/2)n=p[2];$('o'+p[0]).value=f(n);v[p[0]]=n*p[6]});
+ const C=v.V/(287*v.T),a=v.R1*C,b=v.R2*C,K=v.A/v.k;
+ m={a,b,K,C,U:v.U,end:6*Math.max(a,b),p1:t=>v.U*(1-Math.exp(-t/a)),p2:t=>v.U*(1-Math.exp(-t/b))};
+ m.x=t=>K*(m.p1(t)-m.p2(t));
+ const same=Math.abs(a-b)<1e-6*a;
+ m.tp=same?0:Math.log(b/a)*a*b/(b-a);m.peak=m.x(m.tp);m.max=Math.abs(m.peak);
+ let ts=m.tp;if(!same){let lo=m.tp,hi=60*Math.max(a,b);for(let i=0;i<60;i++){const md=(lo+hi)/2;Math.abs(m.x(md))>.02*m.max?lo=md:hi=md}ts=hi}
+ const wn=1/Math.sqrt(a*b),z=(a+b)/(2*Math.sqrt(a*b));
+ $('info').innerHTML=`<div><b>Transfer function</b><br>X/P<sub>i</sub> = (A/k)(τ₂−τ₁)s / [(τ₁s+1)(τ₂s+1)]<br>= ${f(K*(b-a))} s / [(${f(a)}s+1)(${f(b)}s+1)]<br>τ = RC, C = ${f(C)} kg/Pa</div>
+ <div><b>State space</b> (states p₁, p₂)<br>A = [−1/τ₁, 0; 0, −1/τ₂] = [${f(-1/a)}, 0; 0, ${f(-1/b)}]<br>B = [1/τ₁; 1/τ₂] = [${f(1/a)}; ${f(1/b)}]<br>C = [A/k, −A/k] = [${f(K)}, ${f(-K)}]<br>D = 0</div>
+ <div><b>Dynamics</b><br>Poles: ${f(-1/a)}, ${f(-1/b)}<br>Zero: s = 0<br>ωₙ = ${f(wn)} rad/s, ζ = ${f(z)}<br>${same?'Critically damped; R₁ = R₂ gives x = 0':'Overdamped'}<br>Stable (both poles negative)</div>
+ <div><b>Time response</b><br>Peak time: ${same?'none':f(m.tp)+' s'}<br>Peak x: ${f(m.peak*1e6)} µm<br>2% settling (of peak): ${same?'none':f(ts)+' s'}<br>Steady-state output: 0<br>Rise time, % overshoot, steady-state error: not applicable, because the final value is 0 and output (m) differs in units from input (Pa)</div>`;
+ plots();
+}
+function plot(id,xs,series,log){
+ const c=$(id),r=devicePixelRatio||1,W=c.clientWidth,H=c.clientHeight;c.width=W*r;c.height=H*r;
+ const g=c.getContext('2d'),css=n=>getComputedStyle(document.body).getPropertyValue(n);g.scale(r,r);
+ const all=series.flatMap(s=>s[0]).filter(isFinite);let lo=Math.min(0,...all),hi=Math.max(0,...all);
+ if(id=='mag'){hi=Math.max(...all);lo=Math.min(...all);if(!isFinite(hi)){lo=-1;hi=0}}
+ if(hi-lo<1e-12)hi=lo+1;
+ const X=x=>58+(W-70)*(log?(Math.log10(x)-Math.log10(xs[0]))/(Math.log10(xs.at(-1))-Math.log10(xs[0])):x/xs.at(-1)),Y=y=>8+(H-34)*(hi-y)/(hi-lo);
+ g.font='11px system-ui';g.fillStyle=css('--mute');g.strokeStyle=css('--line');
+ const line=(a,b,c2,d)=>{g.beginPath();g.moveTo(a,b);g.lineTo(c2,d);g.stroke()};
+ for(let i=0;i<=4;i++){const y=lo+(hi-lo)*i/4;line(58,Y(y),W-12,Y(y));g.fillText(f(y),2,Y(y)+4)}
+ const ticks=log?[-4,-3,-2,-1,0,1,2,3].map(e=>10**e).filter(x=>x>=xs[0]&&x<=xs.at(-1)):[0,1,2,3,4].map(i=>xs.at(-1)*i/4);
+ ticks.forEach(x=>{line(X(x),8,X(x),H-26);g.fillText(f(x)+(log?'':' s'),Math.min(X(x)-8,W-40),H-10)});
+ series.forEach(([ys,col])=>{g.strokeStyle=css(col);g.lineWidth=2;g.beginPath();ys.forEach((y,i)=>i?g.lineTo(X(xs[i]),Y(y)):g.moveTo(X(xs[i]),Y(y)));g.stroke()});
+ if(log&&hover){g.strokeStyle=css('--p1');g.lineWidth=1;line(X(hover),8,X(hover),H-26)}
+}
+const H=w=>{const{a,b,K}=m,mag=K*Math.abs(b-a)*w/Math.hypot(1,a*w)/Math.hypot(1,b*w);return[20*Math.log10(mag),(Math.sign(b-a)*90)-(Math.atan(a*w)+Math.atan(b*w))*180/Math.PI]};
+let ws=[];
+function plots(){
+ const ts=[...Array(301)].map((_,i)=>m.end*i/300);
+ plot('step',ts,[[ts.map(t=>m.x(t)*1e6),'--p2']]);
+ plot('pr',ts,[[ts.map(m.p1),'--p1'],[ts.map(m.p2),'--p2']]);
+ const lo=Math.log10(.05/Math.max(m.a,m.b)),hi=Math.log10(20/Math.min(m.a,m.b));
+ ws=[...Array(241)].map((_,i)=>10**(lo+(hi-lo)*i/240));
+ plot('mag',ws,[[ws.map(w=>H(w)[0]),'--p2']],1);plot('ph',ws,[[ws.map(w=>H(w)[1]),'--p2']],1);
+ if(hover){const[d,p]=H(hover);$('read').textContent=`ω = ${f(hover)} rad/s: ${f(d)} dB, ${f(p)}°`}
+}
+['mag','ph'].forEach(id=>{const move=e=>{const r=$(id).getBoundingClientRect(),q=Math.min(1,Math.max(0,(e.clientX-r.left-58)/(r.width-70)));hover=ws[0]*(ws.at(-1)/ws[0])**q;plots()};$(id).onpointermove=$(id).onpointerdown=move});
+function bellows(x0,x1,col,o){let d=`M${x0} 55`;for(let i=1;i<=10;i++)d+=`L${x0+(x1-x0)*i/10} ${i%2?45:55}`;d+=`L${x1} 115`;for(let i=9;i>=0;i--)d+=`L${x0+(x1-x0)*i/10} ${i%2?125:115}`;return`<path d="${d}Z" style="fill:var(${col});fill-opacity:${o}"/>`}
+function draw(){
+ const x=m.x(t),dx=m.max?40*x/m.max:0,mid=200+dx,u1=m.p1(t)/m.U,u2=m.p2(t)/m.U;
+ const T=(a,b,s)=>`<text x="${a}" y="${b}" fill="currentColor" stroke="none" font-size="13" text-anchor="middle">${s}</text>`;
+ $('sys').innerHTML=`<path d="M45 35V135M355 35V135" stroke-width="7"/>${bellows(50,mid-8,'--p1',.15+.7*u1)}${bellows(350,mid+8,'--p2',.15+.7*u2)}
+ <path d="M${mid-8} 50V120M${mid+8} 50V120M${mid-8} 85H${mid+8}"/><path d="M200 22V40" stroke-dasharray="3"/><path d="M${mid} 50V30"/>
+ <path d="M50 85H20V170H380V85H350M200 170V195"/><path d="M10 120l20 20h-20l20-20zM370 120l20 20h-20l20-20z" style="fill:var(--card)"/>
+ ${T(52,150,'R₁')+T(348,150,'R₂')+T(120,90,'p₁')+T(280,90,'p₂')+T(228,192,'pᵢ')+T(mid,18,'x →')}`;
+ $('live').textContent=`t = ${t.toFixed(1)} s, x = ${f(x*1e6)} µm`;
+}
+let last;function tick(now){const dt=(now-(last||now))/1000;last=now;if(run)t=(t+dt*m.end/12)%m.end;draw();requestAnimationFrame(tick)}
+$('ctl').oninput=()=>{t=0;model()};
+$('reset').onclick=()=>{P.forEach(p=>$(p[0]).value=p[2]);t=0;model()};
+$('play').textContent=run?'Pause':'Play';
+$('play').onclick=()=>{run=!run;$('play').textContent=run?'Pause':'Play'};
+addEventListener('resize',plots);
+model();requestAnimationFrame(tick);
+</script>
+</body>
+</html>
