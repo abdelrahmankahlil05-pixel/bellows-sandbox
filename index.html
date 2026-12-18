@@ -43,17 +43,20 @@ let m,t=0,run=!matchMedia('(prefers-reduced-motion:reduce)').matches,hover=null;
 const f=v=>v===0?'0':Math.abs(v)<.01||Math.abs(v)>=1e4?v.toExponential(2):+v.toPrecision(3)+'';
 function model(){
  const v={};P.forEach(p=>{let n=+$(p[0]).value;n=Math.round(n/p[5])*p[5];if(Math.abs(+$(p[0]).value-p[2])<p[5]/2)n=p[2];$('o'+p[0]).value=f(n);v[p[0]]=n*p[6]});
+ if(Math.abs(v.R1-v.R2)<.005e9)v.R2=v.R1; // equal readouts must mean exactly equal resistances
  const C=v.V/(287*v.T),a=v.R1*C,b=v.R2*C,K=v.A/v.k;
- m={a,b,K,C,U:v.U,end:6*Math.max(a,b),p1:t=>v.U*(1-Math.exp(-t/a)),p2:t=>v.U*(1-Math.exp(-t/b))};
+ m={a,b,K,C,U:v.U,end:150*Math.max(a,b)/19.1657,p1:t=>v.U*(1-Math.exp(-t/a)),p2:t=>v.U*(1-Math.exp(-t/b))};
  m.x=t=>K*(m.p1(t)-m.p2(t));
- const same=Math.abs(a-b)<1e-6*a;
+ const same=Math.abs(a-b)<1e-6*a;m.same=same;
  m.tp=same?0:Math.log(b/a)*a*b/(b-a);m.peak=m.x(m.tp);m.max=Math.abs(m.peak);
  let ts=m.tp;if(!same){let lo=m.tp,hi=60*Math.max(a,b);for(let i=0;i<60;i++){const md=(lo+hi)/2;Math.abs(m.x(md))>.02*m.max?lo=md:hi=md}ts=hi}
  const wn=1/Math.sqrt(a*b),z=(a+b)/(2*Math.sqrt(a*b));
+ const pk=K*Math.abs(b-a)/(a+b),db=20*Math.log10(pk); // peak |G| at wn
  $('info').innerHTML=`<div><b>Transfer function</b><br>X/P<sub>i</sub> = (A/k)(τ₂−τ₁)s / [(τ₁s+1)(τ₂s+1)]<br>= ${f(K*(b-a))} s / [(${f(a)}s+1)(${f(b)}s+1)]<br>τ = RC, C = ${f(C)} kg/Pa</div>
  <div><b>State space</b> (states p₁, p₂)<br>A = [−1/τ₁, 0; 0, −1/τ₂] = [${f(-1/a)}, 0; 0, ${f(-1/b)}]<br>B = [1/τ₁; 1/τ₂] = [${f(1/a)}; ${f(1/b)}]<br>C = [A/k, −A/k] = [${f(K)}, ${f(-K)}]<br>D = 0</div>
  <div><b>Dynamics</b><br>Poles: ${f(-1/a)}, ${f(-1/b)}<br>Zero: s = 0<br>ωₙ = ${f(wn)} rad/s, ζ = ${f(z)}<br>${same?'Critically damped; R₁ = R₂ gives x = 0':'Overdamped'}<br>Stable (both poles negative)</div>
- <div><b>Time response</b><br>Peak time: ${same?'none':f(m.tp)+' s'}<br>Peak x: ${f(m.peak*1e6)} µm<br>2% settling (of peak): ${same?'none':f(ts)+' s'}<br>Steady-state output: 0<br>Rise time, % overshoot, steady-state error: not applicable, because the final value is 0 and output (m) differs in units from input (Pa)</div>`;
+ <div><b>Time response</b><br>Peak time: ${same?'none':f(m.tp)+' s'}<br>Peak x: ${f(m.peak*1e6)} µm<br>2% settling (of peak): ${same?'none':f(ts)+' s'}<br>Steady-state output: 0<br>Rise time, % overshoot, steady-state error: not applicable, because the final value is 0 and output (m) differs in units from input (Pa)</div>
+ <div><b>Frequency response</b> (loop L = G·H, H = 1)<br>${same?'G(s) = 0: Bode plots and margins undefined':`Peak |L|: ${f(db)} dB at ${f(wn)} rad/s<br>Gain crossover: none (|L| < 1 at all ω)<br>Phase margin: ∞<br>Phase crossover: ${b>a?'none (phase stays within ±90°)':f(wn)+' rad/s (negative gain)'}<br>Gain margin: ${b>a?'∞':f(-db)+' dB'}`}</div>`;
  plots();
 }
 function plot(id,xs,series,log){
@@ -61,6 +64,7 @@ function plot(id,xs,series,log){
  const g=c.getContext('2d'),css=n=>getComputedStyle(document.body).getPropertyValue(n);g.scale(r,r);
  const all=series.flatMap(s=>s[0]).filter(isFinite);let lo=Math.min(0,...all),hi=Math.max(0,...all);
  if(id=='mag'){hi=Math.max(...all);lo=Math.min(...all);if(!isFinite(hi)){lo=-1;hi=0}}
+ if(id=='ph'){lo=Math.min(-90,lo);hi=Math.max(90,hi)}
  if(hi-lo<1e-12)hi=lo+1;
  const X=x=>58+(W-70)*(log?(Math.log10(x)-Math.log10(xs[0]))/(Math.log10(xs.at(-1))-Math.log10(xs[0])):x/xs.at(-1)),Y=y=>8+(H-34)*(hi-y)/(hi-lo);
  g.font='11px system-ui';g.fillStyle=css('--mute');g.strokeStyle=css('--line');
@@ -71,16 +75,16 @@ function plot(id,xs,series,log){
  series.forEach(([ys,col])=>{g.strokeStyle=css(col);g.lineWidth=2;g.beginPath();ys.forEach((y,i)=>i?g.lineTo(X(xs[i]),Y(y)):g.moveTo(X(xs[i]),Y(y)));g.stroke()});
  if(log&&hover){g.strokeStyle=css('--p1');g.lineWidth=1;line(X(hover),8,X(hover),H-26)}
 }
-const H=w=>{const{a,b,K}=m,mag=K*Math.abs(b-a)*w/Math.hypot(1,a*w)/Math.hypot(1,b*w);return[20*Math.log10(mag),(Math.sign(b-a)*90)-(Math.atan(a*w)+Math.atan(b*w))*180/Math.PI]};
+const H=w=>{if(m.same)return[NaN,NaN];const{a,b,K}=m,mag=K*Math.abs(b-a)*w/Math.hypot(1,a*w)/Math.hypot(1,b*w);return[20*Math.log10(mag),(Math.sign(b-a)*90)-(Math.atan(a*w)+Math.atan(b*w))*180/Math.PI]};
 let ws=[];
 function plots(){
- const ts=[...Array(301)].map((_,i)=>m.end*i/300);
+ const ts=[...Array(1501)].map((_,i)=>m.end*i/1500);
  plot('step',ts,[[ts.map(t=>m.x(t)*1e6),'--p2']]);
  plot('pr',ts,[[ts.map(m.p1),'--p1'],[ts.map(m.p2),'--p2']]);
- const lo=Math.log10(.05/Math.max(m.a,m.b)),hi=Math.log10(20/Math.min(m.a,m.b));
- ws=[...Array(241)].map((_,i)=>10**(lo+(hi-lo)*i/240));
+ const lo=-4,hi=2;
+ ws=[...Array(1000)].map((_,i)=>10**(lo+(hi-lo)*i/999));
  plot('mag',ws,[[ws.map(w=>H(w)[0]),'--p2']],1);plot('ph',ws,[[ws.map(w=>H(w)[1]),'--p2']],1);
- if(hover){const[d,p]=H(hover);$('read').textContent=`ω = ${f(hover)} rad/s: ${f(d)} dB, ${f(p)}°`}
+ if(hover){const[d,p]=H(hover);$('read').textContent=m.same?'G(s) = 0 when R₁ = R₂: magnitude and phase are undefined':`ω = ${f(hover)} rad/s: ${f(d)} dB, ${Math.round(p*10)/10||0}°`}
 }
 ['mag','ph'].forEach(id=>{const move=e=>{const r=$(id).getBoundingClientRect(),q=Math.min(1,Math.max(0,(e.clientX-r.left-58)/(r.width-70)));hover=ws[0]*(ws.at(-1)/ws[0])**q;plots()};$(id).onpointermove=$(id).onpointerdown=move});
 function bellows(x0,x1,col,o){let d=`M${x0} 55`;for(let i=1;i<=10;i++)d+=`L${x0+(x1-x0)*i/10} ${i%2?45:55}`;d+=`L${x1} 115`;for(let i=9;i>=0;i--)d+=`L${x0+(x1-x0)*i/10} ${i%2?125:115}`;return`<path d="${d}Z" style="fill:var(${col});fill-opacity:${o}"/>`}
